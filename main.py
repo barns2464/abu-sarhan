@@ -8,167 +8,172 @@ import aiosqlite
 from aiogram import Bot, Dispatcher, types, F
 from aiogram.filters import CommandStart, Command
 from aiogram.utils.keyboard import InlineKeyboardBuilder
+from aiogram.fsm.context import FSMContext
+from aiogram.fsm.state import State, StatesGroup
 
 logging.basicConfig(level=logging.INFO)
 BOT_TOKEN = os.getenv("BOT_TOKEN")
-ADMIN_ID = 799886198  # الـ ID الخاص بك
+ADMIN_ID = 799886198 # تأكد أن هذا هو معرفك الصحيح
 
-# --- سيرفر وهمي لإرضاء Render ---
+# --- سيرفر وهمي لـ Render ---
 class HealthHandler(BaseHTTPRequestHandler):
     def do_GET(self):
-        self.send_response(200)
-        self.end_headers()
-        self.wfile.write(b"OK")
-
+        self.send_response(200); self.end_headers(); self.wfile.write(b"OK")
 def run_health_server():
     port = int(os.environ.get("PORT", 10000))
-    server = HTTPServer(("0.0.0.0", port), HealthHandler)
-    server.serve_forever()
+    HTTPServer(("0.0.0.0", port), HealthHandler).serve_forever()
 
-# --- إعداد قاعدة البيانات ---
+# --- قاعدة البيانات ---
 async def init_db():
     async with aiosqlite.connect("saqer.db") as db:
-        await db.execute("""
-            CREATE TABLE IF NOT EXISTS users (
-                user_id INTEGER PRIMARY KEY,
-                first_name TEXT,
-                username TEXT,
-                joined_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-            )
-        """)
+        await db.execute("CREATE TABLE IF NOT EXISTS users (user_id INTEGER PRIMARY KEY, first_name TEXT)")
+        await db.execute("CREATE TABLE IF NOT EXISTS ads (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, text TEXT, status TEXT DEFAULT 'pending')")
+        await db.execute("CREATE TABLE IF NOT EXISTS tickets (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, message TEXT, status TEXT DEFAULT 'open')")
         await db.commit()
 
-async def add_user(user_id, first_name, username):
+async def add_user(uid, fname):
     async with aiosqlite.connect("saqer.db") as db:
-        await db.execute(
-            "INSERT OR IGNORE INTO users (user_id, first_name, username) VALUES (?, ?, ?)",
-            (user_id, first_name, username)
-        )
+        await db.execute("INSERT OR IGNORE INTO users (user_id, first_name) VALUES (?, ?)", (uid, fname))
         await db.commit()
 
-# --- واجهة الأزرار الرئيسية ---
+# --- الحالات (FSM) ---
+class BotStates(StatesGroup):
+    ai_chat = State()
+    ad_text = State()
+    support_msg = State()
+    admin_reply = State()
+
+# --- لوحات المفاتيح ---
 def get_main_menu():
-    builder = InlineKeyboardBuilder()
-    builder.button(text="🤖 الذكاء الاصطناعي", callback_data="ai_service")
-    builder.button(text="💰 شبكة الإعلانات", callback_data="ads_service")
-    builder.button(text="🛡️ إدارة المجموعات", callback_data="group_service")
-    builder.button(text="📩 الدعم الفني", callback_data="support_service")
-    builder.button(text="👤 حسابي", callback_data="profile")
-    builder.adjust(2, 2, 1)
-    return builder.as_markup()
+    b = InlineKeyboardBuilder()
+    b.button(text="🤖 الذكاء الاصطناعي", callback_data="ai_service")
+    b.button(text="💰 شبكة الإعلانات", callback_data="ads_service")
+    b.button(text="🛡️ إدارة المجموعات", callback_data="group_service")
+    b.button(text="📩 الدعم الفني", callback_data="support_service")
+    b.button(text="👤 حسابي", callback_data="profile")
+    b.adjust(2, 2, 1)
+    return b.as_markup()
 
+def get_back_button():
+    b = InlineKeyboardBuilder()
+    b.button(text="🔙 رجوع", callback_data="main_menu")
+    return b.as_markup()
+
+def get_ads_menu():
+    b = InlineKeyboardBuilder()
+    b.button(text="📝 إضافة إعلان", callback_data="add_ad")
+    b.button(text="📊 إحصائيات", callback_data="ad_stats")
+    b.button(text="🔙 رجوع", callback_data="main_menu")
+    b.adjust(1, 1, 1)
+    return b.as_markup()
+
+def get_admin_ad_buttons(ad_id):
+    b = InlineKeyboardBuilder()
+    b.button(text="✅ قبول ونشر", callback_data=f"approve_ad_{ad_id}")
+    b.button(text="❌ رفض", callback_data=f"reject_ad_{ad_id}")
+    return b.as_markup()
+
+# --- الدوال الرئيسية ---
 async def main():
-    # تشغيل السيرفر الوهمي
     threading.Thread(target=run_health_server, daemon=True).start()
-    
-    # تهيئة قاعدة البيانات
     await init_db()
-
     bot = Bot(token=BOT_TOKEN)
     dp = Dispatcher()
 
     @dp.message(CommandStart())
     async def cmd_start(message: types.Message):
-        # حفظ المستخدم في قاعدة البيانات
-        await add_user(message.from_user.id, message.from_user.first_name, message.from_user.username)
-        
-        welcome_text = (
-            f"أهلاً بك يا {message.from_user.first_name} في منصة **SAQER AI**! 🦅\n\n"
-            "ذكاء يجمع الخدمات، وإعلان يصنع الفرص.\n\n"
-            "الرجاء اختيار الخدمة المطلوبة من القائمة أدناه:"
-        )
-        await message.answer(welcome_text, reply_markup=get_main_menu(), parse_mode="Markdown")
+        await add_user(message.from_user.id, message.from_user.first_name)
+        await message.answer(f"أهلاً بك يا {message.from_user.first_name} في **SAQER AI**! 🦅\nاختر من القائمة:", reply_markup=get_main_menu(), parse_mode="Markdown")
 
     # --- أوامر الإدارة ---
     @dp.message(Command("stats"))
     async def cmd_stats(message: types.Message):
-        if message.from_user.id != ADMIN_ID:
-            return
-        
+        if message.from_user.id != ADMIN_ID: return
         async with aiosqlite.connect("saqer.db") as db:
-            async with db.execute("SELECT COUNT(*) FROM users") as cursor:
-                count = await cursor.fetchone()
-        
-        await message.answer(f"📊 **إحصائيات البوت**\n\nعدد المستخدمين: {count[0]}")
+            async with db.execute("SELECT COUNT(*) FROM users") as c: u = (await c.fetchone())[0]
+            async with db.execute("SELECT COUNT(*) FROM ads") as c: a = (await c.fetchone())[0]
+            async with db.execute("SELECT COUNT(*) FROM tickets") as c: t = (await c.fetchone())[0]
+        await message.answer(f"📊 **إحصائيات المنصة**\n\n👥 المستخدمين: {u}\n📢 الإعلانات: {a}\n📩 التذاكر: {t}")
 
     @dp.message(Command("broadcast"))
     async def cmd_broadcast(message: types.Message):
-        if message.from_user.id != ADMIN_ID:
-            return
-        
-        text_to_send = message.text.replace("/broadcast", "").strip()
-        if not text_to_send:
-            await message.answer("⚠️ يرجى كتابة الرسالة بعد الأمر. مثال:\n`/broadcast مرحباً بالجميع`", parse_mode="Markdown")
-            return
-
-        await message.answer("⏳ جاري إرسال الرسائل الجماعية...")
-        
+        if message.from_user.id != ADMIN_ID: return
+        text = message.text.replace("/broadcast", "").strip()
+        if not text: return
         async with aiosqlite.connect("saqer.db") as db:
-            async with db.execute("SELECT user_id FROM users") as cursor:
-                users = await cursor.fetchall()
-        
+            async with db.execute("SELECT user_id FROM users") as c: users = await c.fetchall()
         success = 0
-        for user in users:
-            try:
-                await bot.send_message(chat_id=user[0], text=text_to_send)
-                success += 1
-                await asyncio.sleep(0.05)
-            except Exception:
-                pass
-        
-        await message.answer(f"✅ تم إرسال الرسالة إلى {success} مستخدم.")
+        for u in users:
+            try: await bot.send_message(u[0], text); success += 1; await asyncio.sleep(0.05)
+            except: pass
+        await message.answer(f"✅ تم الإرسال لـ {success} مستخدم.")
 
-    # --- معالج الأزرار (محدث لمنع تراكم الرسائل) ---
+    # --- معالج الأزرار ---
     @dp.callback_query()
-    async def handle_callbacks(callback: types.CallbackQuery):
-        # إضافة زر "رجوع" للقائمة الرئيسية
-        back_builder = InlineKeyboardBuilder()
-        back_builder.button(text="🔙 رجوع للقائمة الرئيسية", callback_data="main_menu")
-
-        if callback.data == "ai_service":
-            await callback.message.edit_text(
-                "🤖 **قسم الذكاء الاصطناعي**\n\nهنا سنقوم بربط ChatGPT أو Gemini لاحقاً.", 
-                reply_markup=back_builder.as_markup(), 
-                parse_mode="Markdown"
-            )
-        elif callback.data == "ads_service":
-            await callback.message.edit_text(
-                "💰 **شبكة الإعلانات**\n\nسوق الإعلانات قادم قريباً.", 
-                reply_markup=back_builder.as_markup(),
-                parse_mode="Markdown"
-            )
-        elif callback.data == "group_service":
-            await callback.message.edit_text(
-                "🛡️ **إدارة المجموعات**\n\nهذه الميزة ستتوفر قريباً.", 
-                reply_markup=back_builder.as_markup(),
-                parse_mode="Markdown"
-            )
-        elif callback.data == "support_service":
-            await callback.message.edit_text(
-                "📩 **الدعم الفني**\n\nتم تسجيل طلبك، وسيتم الرد عليك قريباً.", 
-                reply_markup=back_builder.as_markup(),
-                parse_mode="Markdown"
-            )
-        elif callback.data == "profile":
-            profile_text = (
-                f"👤 **حسابك**\n\n"
-                f"الاسم: {callback.from_user.first_name}\n"
-                f"المعرف: @{callback.from_user.username if callback.from_user.username else 'غير متوفر'}\n"
-                f"ID: {callback.from_user.id}"
-            )
-            await callback.message.edit_text(profile_text, reply_markup=back_builder.as_markup(), parse_mode="Markdown")
-            
-        elif callback.data == "main_menu":
-            welcome_text = (
-                f"أهلاً بك يا {callback.from_user.first_name} في منصة **SAQER AI**! 🦅\n\n"
-                "ذكاء يجمع الخدمات، وإعلان يصنع الفرص.\n\n"
-                "الرجاء اختيار الخدمة المطلوبة من القائمة أدناه:"
-            )
-            await callback.message.edit_text(welcome_text, reply_markup=get_main_menu(), parse_mode="Markdown")
+    async def handle_callbacks(callback: types.CallbackQuery, state: FSMContext):
+        await state.clear()
         
+        if callback.data == "main_menu":
+            await callback.message.edit_text("اختر من القائمة:", reply_markup=get_main_menu())
+        elif callback.data == "ai_service":
+            await state.set_state(BotStates.ai_chat)
+            await callback.message.edit_text("🤖 **الذكاء الاصطناعي**\n\nأرسل سؤالك الآن:", reply_markup=get_back_button())
+        elif callback.data == "ads_service":
+            await callback.message.edit_text("💰 **شبكة الإعلانات**\n\nمرحباً بك في السوق:", reply_markup=get_ads_menu())
+        elif callback.data == "add_ad":
+            await state.set_state(BotStates.ad_text)
+            await callback.message.edit_text("📝 أرسل نص الإعلان الآن:", reply_markup=get_back_button())
+        elif callback.data == "ad_stats":
+            await callback.message.edit_text("📊 **إحصائيات الإعلانات**\n\nلا توجد حملات نشطة.", reply_markup=get_ads_menu())
+        elif callback.data == "group_service":
+            await callback.message.edit_text("🛡️ **إدارة المجموعات**\n\nأضف البوت لمجموعتك.", reply_markup=get_back_button())
+        elif callback.data == "support_service":
+            await state.set_state(BotStates.support_msg)
+            await callback.message.edit_text("📩 **الدعم الفني**\n\nاكتب رسالتك:", reply_markup=get_back_button())
+        elif callback.data == "profile":
+            await callback.message.edit_text(f"👤 **حسابك**\n\nالاسم: {callback.from_user.first_name}\nID: {callback.from_user.id}", reply_markup=get_back_button())
+        
+        # أوامر الإدارة (قبول/رفض الإعلانات)
+        elif callback.data.startswith("approve_ad_"):
+            if callback.from_user.id != ADMIN_ID: return
+            ad_id = callback.data.split("_")[2]
+            async with aiosqlite.connect("saqer.db") as db:
+                await db.execute("UPDATE ads SET status = 'approved' WHERE id = ?", (ad_id,))
+                await db.commit()
+            await callback.message.edit_text("✅ تم قبول الإعلان ونشره.")
+        elif callback.data.startswith("reject_ad_"):
+            if callback.from_user.id != ADMIN_ID: return
+            await callback.message.edit_text("❌ تم رفض الإعلان.")
+
         await callback.answer()
 
-    logging.info("✅ البوت يعمل مع نظام الإدارة، قاعدة البيانات، والواجهة التفاعلية النظيفة...")
+    # --- استقبال النصوص (بناءً على الحالة) ---
+    @dp.message(BotStates.ai_chat)
+    async def process_ai(message: types.Message, state: FSMContext):
+        await message.answer("🧠 (قريباً سيتم ربط الذكاء الاصطناعي هنا)", reply_markup=get_main_menu())
+        await state.clear()
+
+    @dp.message(BotStates.ad_text)
+    async def process_ad(message: types.Message, state: FSMContext):
+        await state.clear()
+        async with aiosqlite.connect("saqer.db") as db:
+            cursor = await db.execute("INSERT INTO ads (user_id, text) VALUES (?, ?)", (message.from_user.id, message.text))
+            ad_id = cursor.lastrowid
+            await db.commit()
+        await message.answer("✅ تم استلام إعلانك! جاري المراجعة.", reply_markup=get_main_menu())
+        # إرسال للمدير مع أزرار
+        await bot.send_message(ADMIN_ID, f"📢 **إعلان جديد** من {message.from_user.first_name}:\n\n{message.text}", reply_markup=get_admin_ad_buttons(ad_id))
+
+    @dp.message(BotStates.support_msg)
+    async def process_support(message: types.Message, state: FSMContext):
+        await state.clear()
+        async with aiosqlite.connect("saqer.db") as db:
+            await db.execute("INSERT INTO tickets (user_id, message) VALUES (?, ?)", (message.from_user.id, message.text))
+            await db.commit()
+        await message.answer("✅ تم تسجيل رسالتك.", reply_markup=get_main_menu())
+        await bot.send_message(ADMIN_ID, f"📩 **تذكرة جديدة** من {message.from_user.first_name}:\n\n{message.text}")
+
+    logging.info("✅ البوت يعمل بكامل أقسامه...")
     await dp.start_polling(bot)
 
 if __name__ == "__main__":
