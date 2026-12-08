@@ -5,10 +5,19 @@ from aiogram.fsm.state import State, StatesGroup
 import database
 import config
 
+# --- الحالات (States) ---
 class AdStates(StatesGroup):
-    waiting_for_ad_text = State()
+    choosing_type = State()
+    entering_title = State()
+    entering_description = State()
+    entering_link = State()
+    preview = State()
+    waiting_for_receipt = State()
 
+# --- دالة الإعداد ---
 async def setup(dp, bot):
+    
+    # 1. القائمة الرئيسية للإعلانات
     @dp.callback_query(F.data == "ads_service")
     async def show_ads_menu(callback: types.CallbackQuery):
         async with database.aiosqlite.connect(database.DB_NAME) as db:
@@ -23,81 +32,127 @@ async def setup(dp, bot):
             f"💰 **شبكة إعلانات SAQER**\n\n"
             f"👤 **رصيدك الحالي:** {points} نقطة\n"
             f"🎁 **الإعلان المجاني:** {status_text}\n\n"
-            f"💡 **كيف تحصل على إعلان مجاني؟**\n"
-            f"اجمع 100 نقطة من دعوة أصدقائك (10 نقاط لكل صديق).\n\n"
             f"👇 **اختر ما تريد:**"
         )
         
         b = InlineKeyboardBuilder()
-        if points >= 100 and free_used == 0:
-            b.button(text="🎁 تفعيل الإعلان المجاني", callback_data="use_free_ad")
-        
-        b.button(text="📝 إنشاء إعلان (مدفوع)", callback_data="buy_ad")
-        b.button(text="🔗 جمع النقاط (الإحالات)", callback_data="referral_service")
+        b.button(text="📝 إنشاء إعلان جديد", callback_data="create_new_ad")
+        b.button(text="📊 إعلاناتي", callback_data="my_ads")
+        b.button(text="🔗 جمع النقاط", callback_data="referral_service")
         b.button(text="🔙 رجوع", callback_data="main_menu")
         b.adjust(1, 1, 1, 1)
         
         await callback.message.edit_text(text, reply_markup=b.as_markup(), parse_mode="Markdown")
         await callback.answer()
 
-    @dp.callback_query(F.data == "use_free_ad")
-    async def use_free_ad(callback: types.CallbackQuery, state: FSMContext):
-        await state.update_data(ad_type="free")
-        await state.set_state(AdStates.waiting_for_ad_text)
-        
-        text = (
-            "🎉 **تم تفعيل إعلانك المجاني!**\n\n"
-            "الرجاء إرسال **نص الإعلان** الآن (الحد الأقصى 200 حرف).\n"
-            "سيتم إرساله للإدارة للمراجعة قبل النشر."
-        )
+    # 2. اختيار نوع الإعلان
+    @dp.callback_query(F.data == "create_new_ad")
+    async def start_ad_creation(callback: types.CallbackQuery, state: FSMContext):
+        await state.set_state(AdStates.choosing_type)
+        text = "📝 **اختر نوع الإعلان:**"
         b = InlineKeyboardBuilder()
-        b.button(text="🔙 رجوع", callback_data="ads_service")
-        await callback.message.edit_text(text, reply_markup=b.as_markup())
+        b.button(text="🛒 إعلان تجاري", callback_data="type_commercial")
+        b.button(text="👥 إعلان مجموعة", callback_data="type_group")
+        b.button(text="📢 إعلان قناة", callback_data="type_channel")
+        b.button(text="🔙 إلغاء", callback_data="ads_service")
+        b.adjust(1, 1, 1, 1)
+        await callback.message.edit_text(text, reply_markup=b.as_markup(), parse_mode="Markdown")
         await callback.answer()
 
-    @dp.message(AdStates.waiting_for_ad_text)
-    async def process_ad_text(message: types.Message, state: FSMContext):
-        ad_text = message.text
-        if len(ad_text) > 200:
-            await message.answer("⚠️ النص طويل جداً. الحد الأقصى 200 حرف. أرسل نصاً أقصر.")
-            return
+    # 3. استقبال النوع والبدء بالعنوان
+    @dp.callback_query(F.data.startswith("type_"))
+    async def process_type(callback: types.CallbackQuery, state: FSMContext):
+        ad_type = callback.data.split("_")[1]
+        await state.update_data(ad_type=ad_type)
+        await state.set_state(AdStates.entering_title)
         
-        async with database.aiosqlite.connect(database.DB_NAME) as db:
-            await db.execute("INSERT INTO ads (user_id, text) VALUES (?, ?)", (message.from_user.id, ad_text))
-            data = await state.get_data()
-            if data.get("ad_type") == "free":
-                await db.execute("UPDATE users SET points = points - 100, has_used_free_ad = 1 WHERE user_id = ?", (message.from_user.id,))
-            await db.commit()
+        type_names = {"commercial": "التجاري", "group": "المجموعة", "channel": "القناة"}
+        text = f"✅ اخترت إعلان **{type_names[ad_type]}**.\n\nالخطوة 1: أرسل **العنوان** أو اسم النشاط/المجموعة/القناة:"
+        b = InlineKeyboardBuilder()
+        b.button(text="🔙 إلغاء", callback_data="ads_service")
+        await callback.message.edit_text(text, reply_markup=b.as_markup(), parse_mode="Markdown")
+        await callback.answer()
+
+    # 4. استقبال العنوان
+    @dp.message(AdStates.entering_title)
+    async def process_title(message: types.Message, state: FSMContext):
+        await state.update_data(title=message.text)
+        await state.set_state(AdStates.entering_description)
         
+        text = "✅ تم حفظ العنوان.\n\nالخطوة 2: أرسل **الوصف** أو النص المختصر للإعلان:"
+        b = InlineKeyboardBuilder()
+        b.button(text="🔙 إلغاء", callback_data="ads_service")
+        await message.answer(text, reply_markup=b.as_markup(), parse_mode="Markdown")
+
+    # 5. استقبال الوصف
+    @dp.message(AdStates.entering_description)
+    async def process_description(message: types.Message, state: FSMContext):
+        await state.update_data(description=message.text)
+        await state.set_state(AdStates.entering_link)
+        
+        text = "✅ تم حفظ الوصف.\n\nالخطوة 3: أرسل **الرابط** (رابط المتجر، المجموعة، القناة، أو وسيلة التواصل):"
+        b = InlineKeyboardBuilder()
+        b.button(text="🔙 إلغاء", callback_data="ads_service")
+        await message.answer(text, reply_markup=b.as_markup(), parse_mode="Markdown")
+
+    # 6. استقبال الرابط والمعاينة
+    @dp.message(AdStates.entering_link)
+    async def process_link(message: types.Message, state: FSMContext):
+        await state.update_data(link=message.text)
+        await state.set_state(AdStates.preview)
+        
+        data = await state.get_data()
+        preview_text = (
+            f"🔍 **معاينة الإعلان النهائي**\n\n"
+            f"📌 **النوع:** {data['ad_type']}\n"
+            f"📝 **العنوان:** {data['title']}\n"
+            f"📄 **الوصف:** {data['description']}\n"
+            f"🔗 **الرابط:** {data['link']}\n\n"
+            f"هل أنت موافق على هذا الإعلان؟"
+        )
+        
+        b = InlineKeyboardBuilder()
+        b.button(text="✅ اعتماد ومتابعة للدفع", callback_data="confirm_ad_preview")
+        b.button(text="✏️ تعديل", callback_data="create_new_ad")
+        b.button(text="🔙 إلغاء", callback_data="ads_service")
+        b.adjust(1, 1, 1)
+        
+        await message.answer(preview_text, reply_markup=b.as_markup(), parse_mode="Markdown")
+
+    # 7. تأكيد الإعلان والتحويل للدفع (الوضع التجريبي حالياً)
+    @dp.callback_query(F.data == "confirm_ad_preview")
+    async def confirm_preview(callback: types.CallbackQuery, state: FSMContext):
+        data = await state.get_data()
         await state.clear()
         
-        b_back = InlineKeyboardBuilder()
-        b_back.button(text="🔙 رجوع", callback_data="main_menu")
+        # حفظ الإعلان في قاعدة البيانات (كمسودة)
+        async with database.aiosqlite.connect(database.DB_NAME) as db:
+            import json
+            ad_json = json.dumps(data)
+            await db.execute("INSERT INTO ads (user_id, ad_type, ad_data, status) VALUES (?, ?, ?, ?)", 
+                             (callback.from_user.id, data['ad_type'], ad_json, 'pending_payment'))
+            await db.commit()
         
-        await message.answer("✅ **تم استلام إعلانك!**\nسيتم مراجعته من قبل الإدارة قريباً.", reply_markup=b_back.as_markup())
-        
-        admin_b = InlineKeyboardBuilder()
-        admin_b.button(text="✅ قبول ونشر", callback_data=f"approve_ad_{message.from_user.id}")
-        admin_b.button(text="❌ رفض", callback_data=f"reject_ad_{message.from_user.id}")
-        
-        await bot.send_message(
-            config.ADMIN_ID, 
-            f"📢 **إعلان جديد للمراجعة**\nمن: {message.from_user.first_name}\nID: {message.from_user.id}\n\nالنص:\n{ad_text}",
-            reply_markup=admin_b.as_markup()
+        text = (
+            "💳 **الخطوة الأخيرة: الدفع**\n\n"
+            "تم حفظ إعلانك بنجاح.\n"
+            "يرجى تحويل مبلغ **5000 ريال يمني** (أو ما يعادله) إلى الحساب التالي:\n\n"
+            "🏦 **بنك الكريمي للتمويل الأصغر الإسلامي**\n"
+            "👤 **الاسم:** هيثم صالح سرحان عوض\n"
+            "🔢 **رقم الحساب (جاري - مأرب):** `3160318766`\n"
+            "🔢 **رقم الحساب (جاري - صنعاء):** `3067579142`\n\n"
+            "بعد التحويل، يرجى إرسال **صورة الإيصال** هنا."
         )
+        b = InlineKeyboardBuilder()
+        b.button(text="🔙 رجوع", callback_data="main_menu")
+        await callback.message.edit_text(text, reply_markup=b.as_markup(), parse_mode="Markdown")
+        await callback.answer()
 
-    @dp.callback_query(F.data.startswith("approve_ad_"))
-    async def approve_ad(callback: types.CallbackQuery):
-        if callback.from_user.id != config.ADMIN_ID: return
-        user_id = int(callback.data.split("_")[2])
-        await callback.message.edit_text("✅ تم قبول الإعلان وسيتم نشره.")
-        try: await bot.send_message(user_id, "🎉 **تمت الموافقة على إعلانك!** سيتم نشره في المنصة.")
-        except: pass
-
-    @dp.callback_query(F.data.startswith("reject_ad_"))
-    async def reject_ad(callback: types.CallbackQuery):
-        if callback.from_user.id != config.ADMIN_ID: return
-        user_id = int(callback.data.split("_")[2])
-        await callback.message.edit_text("❌ تم رفض الإعلان.")
-        try: await bot.send_message(user_id, "⚠️ **تم رفض إعلانك**، يرجى مراجعة قوانين النشر.")
-        except: pass
+    # 8. صفحة "إعلاناتي"
+    @dp.callback_query(F.data == "my_ads")
+    async def my_ads(callback: types.CallbackQuery):
+        text = "📊 **إعلاناتي**\n\nلا توجد إعلانات حالياً. (سيتم تطوير هذه الصفحة لاحقاً)."
+        b = InlineKeyboardBuilder()
+        b.button(text="🔙 رجوع", callback_data="ads_service")
+        await callback.message.edit_text(text, reply_markup=b.as_markup(), parse_mode="Markdown")
+        await callback.answer()
