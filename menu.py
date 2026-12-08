@@ -1,18 +1,16 @@
 from aiogram.utils.keyboard import InlineKeyboardBuilder
 
-# --- النص الترحيبي الجذاب ---
 WELCOME_TEXT = (
     "🦅 **أهلاً بك في منصة SAQER AI!**\n\n"
     "✨ *ذكاء يجمع الخدمات، وإعلان يصنع الفرص.*\n\n"
     "🚀 **ماذا يمكنك أن تفعل هنا؟**\n"
-    "• 💰 **شبكة إعلانات** متكاملة تنشر إعلانك للآلاف.\n"
-    "• 🤖 **ذكاء اصطناعي** يجيب على أسئلتك ويكتب لك.\n"
-    "• 🎁 **اجمع النقاط** من دعوة أصدقائك، واحصل على إعلانك الأول مجاناً!\n"
-    "• 🛡️ **أدوات إدارة** متطورة لمجموعاتك وقنواتك.\n\n"
-    "👇 **اختر الخدمة التي تريدها من القائمة أدناه:**"
+    "• 💰 شبكة إعلانات متكاملة.\n"
+    "• 🤖 ذكاء اصطناعي يجيب على أسئلتك.\n"
+    "• 🎁 اجمع النقاط واحصل على إعلان مجاني!\n"
+    "• 🛡️ أدوات إدارة متطورة.\n\n"
+    "👇 **اختر الخدمة التي تريدها:**"
 )
 
-# --- القائمة الرئيسية (الأزرار) ---
 def get_main_menu():
     b = InlineKeyboardBuilder()
     b.button(text="🤖 الذكاء الاصطناعي", callback_data="ai_service")
@@ -25,8 +23,6 @@ def get_main_menu():
     b.button(text="🔔 الاشتراك الإجباري", callback_data="forcesub_service")
     b.button(text="👨‍💻 تواصل مع المطور", callback_data="contact_dev")
     b.button(text="👤 حسابي", callback_data="profile")
-    b.button(text="🔮 كاشف الشخصية", callback_data="personality_service") # تم إضافة هذا الزر
-    
-    # ترتيب الأزرار (2 في كل صف، والصف الأخير 1)
+    b.button(text="🔮 كاشف الشخصية", callback_data="personality_service")
     b.adjust(2, 2, 2, 2, 2, 1)
     return b.as_markup()
