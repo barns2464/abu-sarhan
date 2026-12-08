@@ -26,7 +26,7 @@ def get_main_menu():
     b.button(text="🔔 الاشتراك الإجباري", callback_data="forcesub_service")
     b.button(text="👨‍💻 تواصل مع المطور", callback_data="contact_dev")
     b.button(text="👤 حسابي", callback_data="profile")
-    
+    b.button(text="🔮 كاشف الشخصية", callback_data="personality_service")
     # ترتيب الأزرار (2 في كل صف)
     b.adjust(2, 2, 2, 2, 1, 1)
     return b.as_markup()
