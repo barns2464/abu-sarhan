@@ -4,7 +4,7 @@ DB_NAME = "saqer.db"
 
 async def init_db():
     async with aiosqlite.connect(DB_NAME) as db:
-        # جدول المستخدمين (مع النقاط والإحالات)
+        # 1. جدول المستخدمين
         await db.execute("""
             CREATE TABLE IF NOT EXISTS users (
                 user_id INTEGER PRIMARY KEY,
@@ -16,18 +16,20 @@ async def init_db():
                 joined_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
             )
         """)
-        # جدول الإعلانات
+        
+        # 2. جدول الإعلانات
         await db.execute("""
             CREATE TABLE IF NOT EXISTS ads (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 user_id INTEGER,
                 text TEXT,
+                ad_type TEXT DEFAULT 'free',
                 status TEXT DEFAULT 'pending',
-                ad_type TEXT DEFAULT 'points', -- 'free', 'points', 'paid'
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
             )
         """)
-        # جدول قنوات الاشتراك الإجباري
+        
+        # 3. جدول قنوات الاشتراك الإجباري
         await db.execute("""
             CREATE TABLE IF NOT EXISTS forced_channels (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -35,19 +37,33 @@ async def init_db():
                 channel_link TEXT
             )
         """)
+        
+        # 4. جدول سجل الإحالات (لمنع التكرار)
+        await db.execute("""
+            CREATE TABLE IF NOT EXISTS referral_logs (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                referrer_id INTEGER,
+                referred_id INTEGER UNIQUE, -- كل مستخدم يُحال مرة واحدة فقط
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            )
+        """)
         await db.commit()
 
 async def add_user(uid, fname, uname, ref_by=None):
     async with aiosqlite.connect(DB_NAME) as db:
-        # إضافة المستخدم إذا لم يكن موجوداً
-        await db.execute("INSERT OR IGNORE INTO users (user_id, first_name, username) VALUES (?, ?, ?)", (uid, fname, uname))
-        
-        # معالجة الإحالة (إذا جاء عن طريق شخص آخر)
-        if ref_by and str(ref_by) != str(uid):
-            # التحقق إذا كان المستخدم جديداً (لم تتم إحالته سابقاً)
-            async with db.execute("SELECT referrals FROM users WHERE user_id = ?", (ref_by,)) as cursor:
-                res = await cursor.fetchone()
-                if res:
-                    # إضافة النقطة للشخص الذي أحال
-                    await db.execute("UPDATE users SET points = points + 10, referrals = referrals + 1 WHERE user_id = ?", (ref_by,))
+        # إضافة المستخدم الجديد
+        cursor = await db.execute("INSERT OR IGNORE INTO users (user_id, first_name, username) VALUES (?, ?, ?)", (uid, fname, uname))
         await db.commit()
+        
+        # التحقق من أن المستخدم جديد فعلاً (تمت إضافته الآن)
+        if cursor.rowcount > 0 and ref_by and str(ref_by) != str(uid):
+            # التحقق من أن هذا المستخدم لم تتم إحالته من قبل (لمنع التكرار)
+            async with db.execute("SELECT id FROM referral_logs WHERE referred_id = ?", (uid,)) as c:
+                already_referred = await c.fetchone()
+            
+            if not already_referred:
+                # تسجيل الإحالة
+                await db.execute("INSERT INTO referral_logs (referrer_id, referred_id) VALUES (?, ?)", (ref_by, uid))
+                # إضافة 10 نقاط للشخص الذي أحال
+                await db.execute("UPDATE users SET points = points + 10, referrals = referrals + 1 WHERE user_id = ?", (ref_by,))
+                await db.commit()
