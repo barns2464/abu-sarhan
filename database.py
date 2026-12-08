@@ -4,7 +4,7 @@ DB_NAME = "saqer.db"
 
 async def init_db():
     async with aiosqlite.connect(DB_NAME) as db:
-        # 1. جدول المستخدمين
+        # 1. جدول المستخدمين (مع النقاط والإحالات)
         await db.execute("""
             CREATE TABLE IF NOT EXISTS users (
                 user_id INTEGER PRIMARY KEY,
@@ -17,34 +17,53 @@ async def init_db():
             )
         """)
         
-        # 2. جدول الإعلانات
+        # 2. جدول سجل النقاط (Points Ledger) - لمنع التلاعب
         await db.execute("""
-            CREATE TABLE IF NOT EXISTS ads (
+            CREATE TABLE IF NOT EXISTS points_ledger (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 user_id INTEGER,
-                text TEXT,
-                ad_type TEXT DEFAULT 'free',
-                status TEXT DEFAULT 'pending',
+                amount INTEGER,
+                reason TEXT,
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
             )
         """)
         
-        # 3. جدول قنوات الاشتراك الإجباري
+        # 3. جدول الإعلانات
+        await db.execute("""
+            CREATE TABLE IF NOT EXISTS ads (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER,
+                ad_type TEXT,
+                ad_data TEXT, -- سيتم تخزين تفاصيل الإعلان كـ JSON
+                status TEXT DEFAULT 'pending', -- pending, approved, rejected, paid
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            )
+        """)
+        
+        # 4. جدول باقات الإعلانات (للتعديل من لوحة الإدارة لاحقاً)
+        await db.execute("""
+            CREATE TABLE IF NOT EXISTS ad_packages (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT,
+                price_stars INTEGER,
+                price_bank TEXT,
+                duration_hours INTEGER
+            )
+        """)
+        
+        # إدخال باقات افتراضية إذا كان الجدول فارغاً
+        async with db.execute("SELECT COUNT(*) FROM ad_packages") as c:
+            count = (await c.fetchone())[0]
+            if count == 0:
+                await db.execute("INSERT INTO ad_packages (name, price_stars, price_bank, duration_hours) VALUES (?, ?, ?, ?)", ("الباقة الأساسية", 50, "5000 ريال", 24))
+                await db.execute("INSERT INTO ad_packages (name, price_stars, price_bank, duration_hours) VALUES (?, ?, ?, ?)", ("الباقة المميزة", 150, "15000 ريال", 72))
+
+        # 5. جدول قنوات الاشتراك الإجباري
         await db.execute("""
             CREATE TABLE IF NOT EXISTS forced_channels (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 channel_id TEXT UNIQUE,
                 channel_link TEXT
-            )
-        """)
-        
-        # 4. جدول سجل الإحالات (لمنع التكرار)
-        await db.execute("""
-            CREATE TABLE IF NOT EXISTS referral_logs (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                referrer_id INTEGER,
-                referred_id INTEGER UNIQUE, -- كل مستخدم يُحال مرة واحدة فقط
-                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
             )
         """)
         await db.commit()
@@ -55,15 +74,15 @@ async def add_user(uid, fname, uname, ref_by=None):
         cursor = await db.execute("INSERT OR IGNORE INTO users (user_id, first_name, username) VALUES (?, ?, ?)", (uid, fname, uname))
         await db.commit()
         
-        # التحقق من أن المستخدم جديد فعلاً (تمت إضافته الآن)
         if cursor.rowcount > 0 and ref_by and str(ref_by) != str(uid):
-            # التحقق من أن هذا المستخدم لم تتم إحالته من قبل (لمنع التكرار)
+            # التحقق من الإحالة
             async with db.execute("SELECT id FROM referral_logs WHERE referred_id = ?", (uid,)) as c:
                 already_referred = await c.fetchone()
             
             if not already_referred:
-                # تسجيل الإحالة
                 await db.execute("INSERT INTO referral_logs (referrer_id, referred_id) VALUES (?, ?)", (ref_by, uid))
-                # إضافة 10 نقاط للشخص الذي أحال
+                # إضافة النقاط للشخص الذي أحال
                 await db.execute("UPDATE users SET points = points + 10, referrals = referrals + 1 WHERE user_id = ?", (ref_by,))
+                # تسجيل في سجل النقاط
+                await db.execute("INSERT INTO points_ledger (user_id, amount, reason) VALUES (?, ?, ?)", (ref_by, 10, "إحالة صديق جديد"))
                 await db.commit()
