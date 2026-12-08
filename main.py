@@ -43,6 +43,19 @@ def get_back_button():
     b.button(text="🔙 رجوع للقائمة الرئيسية", callback_data="main_menu")
     return b.as_markup()
 
+# --- دالة تحديث وصف البوت (تظهر في صفحة البوت ونتائج البحث) ---
+async def update_bot_description(bot: Bot):
+    try:
+        async with database.aiosqlite.connect(database.DB_NAME) as db:
+            async with db.execute("SELECT COUNT(*) FROM users") as c: users = (await c.fetchone())[0]
+            async with db.execute("SELECT SUM(referrals) FROM users") as c: refs = (await c.fetchone())[0] or 0
+        
+        description = f"🦅 منصة SAQER AI | 👥 المستخدمين: {users} | 🔗 الإحالات: {refs}\n💰 إعلانات | 🤖 ذكاء اصطناعي | 🔗 نقاط"
+        await bot.set_my_description(description=description)
+        logging.info("✅ تم تحديث وصف البوت.")
+    except Exception as e:
+        logging.error(f"❌ فشل تحديث الوصف: {e}")
+
 # --- نص الترحيب الجذاب ---
 WELCOME_TEXT = (
     "🦅 **أهلاً بك في منصة SAQER AI!**\n\n"
@@ -63,6 +76,9 @@ async def main():
     bot = Bot(token=config.BOT_TOKEN)
     dp = Dispatcher(storage=MemoryStorage())
 
+    # تحديث وصف البوت عند التشغيل
+    await update_bot_description(bot)
+
     @dp.message(CommandStart())
     async def cmd_start(message: types.Message, command: CommandObject):
         ref_by = None
@@ -71,17 +87,17 @@ async def main():
             except: pass
         
         await database.add_user(message.from_user.id, message.from_user.first_name, message.from_user.username, ref_by=ref_by)
+        # تحديث الوصف بعد تسجيل مستخدم جديد
+        await update_bot_description(bot)
         
         await message.answer(WELCOME_TEXT, reply_markup=get_main_menu(), parse_mode="Markdown")
 
     @dp.callback_query()
     async def handle_callbacks(callback: types.CallbackQuery):
-        # العودة للقائمة الرئيسية (تعديل الرسالة الحالية وإرجاع النص الترحيبي)
         if callback.data == "main_menu":
             try:
                 await callback.message.edit_text(WELCOME_TEXT, reply_markup=get_main_menu(), parse_mode="Markdown")
             except Exception:
-                # إذا كانت الرسالة السابقة هي نفس النص (لا يمكن تعديلها)، نرسل رسالة جديدة
                 await callback.message.answer(WELCOME_TEXT, reply_markup=get_main_menu(), parse_mode="Markdown")
             return
 
@@ -113,7 +129,7 @@ async def main():
         
         await callback.answer()
 
-    logging.info("✅ SAQER AI يعمل الآن مع كل الأقسام...")
+    logging.info("✅ SAQER AI يعمل الآن مع كل الأقسام والإحصائيات...")
     await dp.start_polling(bot)
 
 if __name__ == "__main__":
