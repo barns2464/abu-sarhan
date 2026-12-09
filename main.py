@@ -3,6 +3,7 @@ import logging
 import os
 import threading
 import importlib
+import pkgutil
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 from aiogram import Bot, Dispatcher, types, F
@@ -15,6 +16,7 @@ import menu
 
 logging.basicConfig(level=logging.INFO)
 
+# --- سيرفر وهمي لـ Render ---
 class HealthHandler(BaseHTTPRequestHandler):
     def do_GET(self):
         self.send_response(200); self.end_headers(); self.wfile.write(b"OK")
@@ -26,11 +28,8 @@ async def update_bot_description(bot: Bot):
     try:
         async with database.aiosqlite.connect(database.DB_NAME) as db:
             async with db.execute("SELECT COUNT(*) FROM users") as c: users = (await c.fetchone())[0]
-            async with db.execute("SELECT SUM(referrals) FROM users") as c: refs = (await c.fetchone())[0] or 0
-        description = f"🦅 SAQER AI | 👥 المستخدمين: {users} | 🔗 الإحالات: {refs}"
-        await bot.set_my_description(description=description)
-    except Exception as e:
-        logging.error(f"❌ فشل تحديث الوصف: {e}")
+        await bot.set_my_description(description=f"🦅 SAQER AI | 👥 المستخدمين: {users}")
+    except: pass
 
 async def main():
     threading.Thread(target=run_health_server, daemon=True).start()
@@ -40,10 +39,12 @@ async def main():
     dp = Dispatcher(storage=MemoryStorage())
     await update_bot_description(bot)
 
-    # تحميل الأقسام تلقائياً
-    for filename in os.listdir('.'):
-        if filename.endswith('_handler.py'):
-            module_name = filename[:-3]
+    # --- 1. التحميل التلقائي لكل الأقسام (Modules) ---
+    # سيقوم بالبحث داخل مجلد modules عن أي ملف ينتهي بـ _main.py
+    import modules # تأكد من وجود مجلد modules وبه ملف __init__.py فارغ
+    
+    for _, module_name, _ in pkgutil.walk_packages(modules.__path__, modules.__name__ + '.'):
+        if module_name.endswith('_main'):
             try:
                 module = importlib.import_module(module_name)
                 if hasattr(module, 'setup'):
@@ -52,6 +53,7 @@ async def main():
             except Exception as e:
                 logging.error(f"❌ خطأ في {module_name}: {e}")
 
+    # --- 2. الأوامر الأساسية ---
     @dp.message(CommandStart())
     async def cmd_start(message: types.Message, command: CommandObject):
         ref_by = None
@@ -60,7 +62,6 @@ async def main():
             except: pass
         
         await database.add_user(message.from_user.id, message.from_user.first_name, message.from_user.username, ref_by=ref_by)
-        await update_bot_description(bot)
         await message.answer(menu.WELCOME_TEXT, reply_markup=menu.get_main_menu(), parse_mode="Markdown")
 
     @dp.callback_query(F.data == "main_menu")
