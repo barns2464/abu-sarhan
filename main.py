@@ -40,8 +40,8 @@ async def main():
     await update_bot_description(bot)
 
     # --- 1. التحميل التلقائي لكل الأقسام (Modules) ---
-    # سيقوم بالبحث داخل مجلد modules عن أي ملف ينتهي بـ _main.py
-    import modules # تأكد من وجود مجلد modules وبه ملف __init__.py فارغ
+    # البحث داخل مجلد modules عن أي ملف ينتهي بـ _main.py
+    import modules 
     
     for _, module_name, _ in pkgutil.walk_packages(modules.__path__, modules.__name__ + '.'):
         if module_name.endswith('_main'):
