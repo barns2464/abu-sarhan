@@ -4,6 +4,7 @@ from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 import database
 import config
+import json
 
 # --- الحالات (States) ---
 class AdStates(StatesGroup):
@@ -119,15 +120,15 @@ async def setup(dp, bot):
         
         await message.answer(preview_text, reply_markup=b.as_markup(), parse_mode="Markdown")
 
-    # 7. تأكيد الإعلان والتحويل للدفع (الوضع التجريبي حالياً)
+    # 7. تأكيد الإعلان والتحويل للدفع
     @dp.callback_query(F.data == "confirm_ad_preview")
     async def confirm_preview(callback: types.CallbackQuery, state: FSMContext):
         data = await state.get_data()
-        await state.clear()
+        # لا نمسح الحالة هنا لأننا سنحتاج البيانات عند استقبال الإيصال
+        await state.set_state(AdStates.waiting_for_receipt)
         
         # حفظ الإعلان في قاعدة البيانات (كمسودة)
         async with database.aiosqlite.connect(database.DB_NAME) as db:
-            import json
             ad_json = json.dumps(data)
             await db.execute("INSERT INTO ads (user_id, ad_type, ad_data, status) VALUES (?, ?, ?, ?)", 
                              (callback.from_user.id, data['ad_type'], ad_json, 'pending_payment'))
@@ -148,7 +149,67 @@ async def setup(dp, bot):
         await callback.message.edit_text(text, reply_markup=b.as_markup(), parse_mode="Markdown")
         await callback.answer()
 
-    # 8. صفحة "إعلاناتي"
+    # 8. استقبال صورة الإيصال (المرحلة الثالثة)
+    @dp.message(AdStates.waiting_for_receipt, F.photo)
+    async def process_receipt(message: types.Message, state: FSMContext):
+        data = await state.get_data()
+        await state.clear()
+        
+        photo_id = message.photo[-1].file_id
+        
+        # إرسال الإعلان والايصال للمدير
+        admin_b = InlineKeyboardBuilder()
+        admin_b.button(text="✅ تأكيد الدفع ونشر الإعلان", callback_data=f"approve_ad_{message.from_user.id}")
+        admin_b.button(text="❌ رفض الإعلان", callback_data=f"reject_ad_{message.from_user.id}")
+        
+        # تجهيز نص الإعلان للمدير
+        ad_details = (
+            f"📢 **إعلان جديد للمراجعة**\n\n"
+            f"👤 **من:** {message.from_user.first_name} (ID: {message.from_user.id})\n"
+            f"📌 **النوع:** {data.get('ad_type', 'غير محدد')}\n"
+            f"📝 **العنوان:** {data.get('title', 'غير محدد')}\n"
+            f"📄 **الوصف:** {data.get('description', 'غير محدد')}\n"
+            f"🔗 **الرابط:** {data.get('link', 'غير محدد')}\n\n"
+            f"👆 يرجى مراجعة الإيصال المرفق والتأكد من التحويل."
+        )
+        
+        # إرسال الصورة مع النص للمدير
+        await bot.send_photo(
+            config.ADMIN_ID,
+            photo=photo_id,
+            caption=ad_details,
+            reply_markup=admin_b.as_markup(),
+            parse_mode="Markdown"
+        )
+        
+        await message.answer("✅ تم استلام الإيصال بنجاح.\nسيتم مراجعة إعلانك من قبل الإدارة ونشره قريباً.")
+
+    # 9. أوامر الإدارة (قبول / رفض)
+    @dp.callback_query(F.data.startswith("approve_ad_"))
+    async def approve_ad(callback: types.CallbackQuery):
+        if callback.from_user.id != config.ADMIN_ID: return
+        user_id = int(callback.data.split("_")[2])
+        
+        # تحديث حالة الإعلان في قاعدة البيانات (اختياري، يمكن إضافته لاحقاً)
+        
+        await callback.message.edit_caption(caption="✅ **تم قبول الإعلان ونشره بنجاح.**")
+        try:
+            await bot.send_message(user_id, "🎉 **تم تأكيد دفعك ونشر إعلانك بنجاح!** شكراً لثقتك بمنصة SAQER AI.")
+        except Exception as e:
+            print(f"Error sending message to user: {e}")
+
+    @dp.callback_query(F.data.startswith("reject_ad_"))
+    async def reject_ad(callback: types.CallbackQuery):
+        if callback.from_user.id != config.ADMIN_ID: return
+        user_id = int(callback.data.split("_")[2])
+        
+        await callback.message.edit_caption(caption="❌ **تم رفض الإعلان.**")
+        try:
+            await bot.send_message(user_id, "⚠️ **تم رفض إعلانك.**\nيرجى التأكد من صحة الإيصال أو مراجعة قوانين النشر.")
+        except Exception as e:
+            print(f"Error sending message to user: {e}")
+
+    # 10. صفحة "إعلاناتي"
     @dp.callback_query(F.data == "my_ads")
     async def my_ads(callback: types.CallbackQuery):
         text = "📊 **إعلاناتي**\n\nلا توجد إعلانات حالياً. (سيتم تطوير هذه الصفحة لاحقاً)."
