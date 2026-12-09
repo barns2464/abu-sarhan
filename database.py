@@ -40,7 +40,7 @@ async def init_db():
             )
         """)
         
-        # 4. جدول باقات الإعلانات (للتعديل من لوحة الإدارة لاحقاً)
+        # 4. جدول باقات الإعلانات
         await db.execute("""
             CREATE TABLE IF NOT EXISTS ad_packages (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -66,6 +66,26 @@ async def init_db():
                 channel_link TEXT
             )
         """)
+
+        # 6. جدول قنوات النشر (التي يمكنك النشر فيها كمدير)
+        await db.execute("""
+            CREATE TABLE IF NOT EXISTS ad_channels (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                channel_name TEXT,
+                channel_link TEXT
+            )
+        """)
+        
+        # 7. جدول سجل الإحالات
+        await db.execute("""
+            CREATE TABLE IF NOT EXISTS referral_logs (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                referrer_id INTEGER,
+                referred_id INTEGER UNIQUE,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            )
+        """)
+        
         await db.commit()
 
 async def add_user(uid, fname, uname, ref_by=None):
