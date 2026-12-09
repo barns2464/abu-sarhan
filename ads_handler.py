@@ -114,17 +114,30 @@ async def setup(dp, bot):
         
         b = InlineKeyboardBuilder()
         b.button(text="✅ اعتماد ومتابعة للدفع", callback_data="confirm_ad_preview")
-        b.button(text="✏️ تعديل", callback_data="create_new_ad")
+        b.button(text="✏️ تعديل", callback_data="edit_ad")
         b.button(text="🔙 إلغاء", callback_data="ads_service")
         b.adjust(1, 1, 1)
         
         await message.answer(preview_text, reply_markup=b.as_markup(), parse_mode="Markdown")
 
-    # 7. تأكيد الإعلان والتحويل للدفع
+    # 7. زر التعديل (يعيد البيانات للخطوة الأولى)
+    @dp.callback_query(F.data == "edit_ad")
+    async def edit_ad(callback: types.CallbackQuery, state: FSMContext):
+        await state.set_state(AdStates.choosing_type)
+        text = "✏️ **تعديل الإعلان**\n\nاختر نوع الإعلان مجدداً:"
+        b = InlineKeyboardBuilder()
+        b.button(text="🛒 إعلان تجاري", callback_data="type_commercial")
+        b.button(text="👥 إعلان مجموعة", callback_data="type_group")
+        b.button(text="📢 إعلان قناة", callback_data="type_channel")
+        b.button(text="🔙 إلغاء", callback_data="ads_service")
+        b.adjust(1, 1, 1, 1)
+        await callback.message.edit_text(text, reply_markup=b.as_markup(), parse_mode="Markdown")
+        await callback.answer()
+
+    # 8. تأكيد الإعلان والتحويل للدفع
     @dp.callback_query(F.data == "confirm_ad_preview")
     async def confirm_preview(callback: types.CallbackQuery, state: FSMContext):
         data = await state.get_data()
-        # لا نمسح الحالة هنا لأننا سنحتاج البيانات عند استقبال الإيصال
         await state.set_state(AdStates.waiting_for_receipt)
         
         # حفظ الإعلان في قاعدة البيانات (كمسودة)
@@ -149,7 +162,7 @@ async def setup(dp, bot):
         await callback.message.edit_text(text, reply_markup=b.as_markup(), parse_mode="Markdown")
         await callback.answer()
 
-    # 8. استقبال صورة الإيصال (المرحلة الثالثة)
+    # 9. استقبال صورة الإيصال
     @dp.message(AdStates.waiting_for_receipt, F.photo)
     async def process_receipt(message: types.Message, state: FSMContext):
         data = await state.get_data()
@@ -159,10 +172,9 @@ async def setup(dp, bot):
         
         # إرسال الإعلان والايصال للمدير
         admin_b = InlineKeyboardBuilder()
-        admin_b.button(text="✅ تأكيد الدفع ونشر الإعلان", callback_data=f"approve_ad_{message.from_user.id}")
+        admin_b.button(text="✅ تأكيد الدفع واختيار قناة النشر", callback_data=f"approve_and_choose_{message.from_user.id}")
         admin_b.button(text="❌ رفض الإعلان", callback_data=f"reject_ad_{message.from_user.id}")
         
-        # تجهيز نص الإعلان للمدير
         ad_details = (
             f"📢 **إعلان جديد للمراجعة**\n\n"
             f"👤 **من:** {message.from_user.first_name} (ID: {message.from_user.id})\n"
@@ -173,7 +185,6 @@ async def setup(dp, bot):
             f"👆 يرجى مراجعة الإيصال المرفق والتأكد من التحويل."
         )
         
-        # إرسال الصورة مع النص للمدير
         await bot.send_photo(
             config.ADMIN_ID,
             photo=photo_id,
@@ -184,20 +195,45 @@ async def setup(dp, bot):
         
         await message.answer("✅ تم استلام الإيصال بنجاح.\nسيتم مراجعة إعلانك من قبل الإدارة ونشره قريباً.")
 
-    # 9. أوامر الإدارة (قبول / رفض)
-    @dp.callback_query(F.data.startswith("approve_ad_"))
-    async def approve_ad(callback: types.CallbackQuery):
+    # 10. موافقة المدير واختيار قناة النشر
+    @dp.callback_query(F.data.startswith("approve_and_choose_"))
+    async def approve_and_choose(callback: types.CallbackQuery):
         if callback.from_user.id != config.ADMIN_ID: return
-        user_id = int(callback.data.split("_")[2])
+        user_id = int(callback.data.split("_")[3])
         
-        # تحديث حالة الإعلان في قاعدة البيانات (اختياري، يمكن إضافته لاحقاً)
+        # أزرار اختيار القناة (تجريبية)
+        text = "✅ تم قبول الإعلان. اختر القناة التي تريد النشر فيها:"
+        b = InlineKeyboardBuilder()
+        b.button(text="📢 القناة الرئيسية", callback_data=f"publish_ad_{user_id}_main")
+        b.button(text="👥 المجموعة العامة", callback_data=f"publish_ad_{user_id}_group")
         
-        await callback.message.edit_caption(caption="✅ **تم قبول الإعلان ونشره بنجاح.**")
+        await callback.message.edit_caption(caption=text, reply_markup=b.as_markup())
+
+    # 11. النشر وإشعار المستخدم
+    @dp.callback_query(F.data.startswith("publish_ad_"))
+    async def publish_ad(callback: types.CallbackQuery):
+        if callback.from_user.id != config.ADMIN_ID: return
+        
+        parts = callback.data.split("_")
+        user_id = int(parts[2])
+        channel_id = parts[3]
+        
+        channel_link = "https://t.me/YourMainChannel" if channel_id == "main" else "https://t.me/YourGroup"
+        
+        await callback.message.edit_caption(caption=f"✅ تم النشر في {channel_id}.")
+        
+        user_text = (
+            f"🎉 **تم تأكيد دفعك ونشر إعلانك بنجاح!**\n\n"
+            f"📍 **مكان النشر:** {'القناة الرئيسية' if channel_id == 'main' else 'المجموعة العامة'}\n"
+            f"🔗 **رابط المنشور:** {channel_link}\n\n"
+            f"شكراً لثقتك بمنصة SAQER AI."
+        )
         try:
-            await bot.send_message(user_id, "🎉 **تم تأكيد دفعك ونشر إعلانك بنجاح!** شكراً لثقتك بمنصة SAQER AI.")
+            await bot.send_message(user_id, user_text, parse_mode="Markdown")
         except Exception as e:
             print(f"Error sending message to user: {e}")
 
+    # 12. رفض الإعلان
     @dp.callback_query(F.data.startswith("reject_ad_"))
     async def reject_ad(callback: types.CallbackQuery):
         if callback.from_user.id != config.ADMIN_ID: return
@@ -209,7 +245,7 @@ async def setup(dp, bot):
         except Exception as e:
             print(f"Error sending message to user: {e}")
 
-    # 10. صفحة "إعلاناتي"
+    # 13. صفحة "إعلاناتي"
     @dp.callback_query(F.data == "my_ads")
     async def my_ads(callback: types.CallbackQuery):
         text = "📊 **إعلاناتي**\n\nلا توجد إعلانات حالياً. (سيتم تطوير هذه الصفحة لاحقاً)."
